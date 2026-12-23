@@ -1,0 +1,10 @@
+{
+  "name": "attention-tabs",
+  "version": "0.2.0",
+  "description": "See Claude Code sessions waiting on you—approvals, questions, and finished turns—as compact cards above your prompt.",
+  "author": { "name": "villevu", "url": "https://github.com/villevu" },
+  "homepage": "https://github.com/villevu/attention-tabs",
+  "repository": "https://github.com/villevu/attention-tabs",
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

@@ -1,0 +1,6 @@
+{
+  "name": "attention-tabs",
+  "owner": { "name": "villevu" },
+  "description": "Attention Tabs: see which of your other Claude Code sessions need you, as cards above the prompt.",
+  "plugins": [{ "name": "attention-tabs", "source": "./" }]
+}
