@@ -156,6 +156,7 @@ function advance(s) {
   if (step.agent) s.messages.push({ role: 'agent', text: step.agent });
   s.runUntil = null;
   s.changedAt = simNow;
+  s.away = false; // something new to say: a card you put away comes back
   s.unread = current !== s.id;
   s.v++;
   if (s.id !== current && NEEDS.has(s.state)) {
@@ -326,10 +327,10 @@ let rowOrder = []; // keys of the placed cards, left to right
 let carded = new Set(); // sessions the row shows now, alone or in a group
 
 /** The session in the main view keeps the card it has, but gets no new one: you are already there. */
-const inRow = (s) => s.id !== current || carded.has(s.id);
+const inRow = (s) => !s.away && (s.id !== current || carded.has(s.id));
 
 function hasPlace(key) {
-  const busy = (id) => { const s = byId(id); return !!s && s.state !== 'idle'; };
+  const busy = (id) => { const s = byId(id); return !!s && s.state !== 'idle' && !s.away; };
   return isGroupKey(key) ? membersOf(key).some(busy) : busy(key) && !groupOf(key);
 }
 
@@ -365,22 +366,55 @@ function stripItems() {
   return { placed, running };
 }
 
-function ago(ms) {
-  const sec = Math.max(0, Math.round(ms / 1000));
-  return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m`;
+/** The × on a card. It only puts the card away: the session is not stopped or
+    answered, still counts as waiting, and gets a card again when it next has
+    something for you. On a finished one it is the same as Mark as read. */
+function putAway(sid) {
+  const s = byId(sid);
+  if (!s) return;
+  if (s.state === 'done') markSeen(s); else s.away = true;
+  if (groupOf(sid)) takeOutOfGroup(sid);
+  renderAll();
 }
+// A span, as the card itself is a button. Keyboard: Delete on the focused card.
+const closeX = (s, cls) => `<span class="${cls}" data-away="${s.id}" data-tip="${s.state === 'done' ? `Mark ${esc(s.project)} as read` : `Hide ${esc(s.project)}`}" aria-hidden="true">` +
+  '<svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></span>';
 
-/** A small card: state dot + project + wait time, then what it wants (3 lines).
+// Its tooltip, dark and right above it like the app's own. It waits a moment,
+// so a pointer passing over the row doesn't make it flash.
+let tipTimer = null;
+const hideTip = () => { clearTimeout(tipTimer); tip.hidden = true; };
+const tip = document.createElement('div');
+tip.className = 'tip';
+tip.hidden = true;
+tip.setAttribute('aria-hidden', 'true');
+document.body.appendChild(tip);
+$('#strip').addEventListener('pointerover', (e) => {
+  const x = e.pointerType !== 'touch' && !e.buttons && e.target.closest('[data-away]');
+  hideTip();
+  if (x) tipTimer = setTimeout(() => showTip(x), 250);
+});
+function showTip(x) {
+  if (!x.isConnected || openId) return;
+  tip.textContent = x.dataset.tip;
+  tip.hidden = false;
+  const r = x.getBoundingClientRect(), w = tip.offsetWidth;
+  tip.style.left = Math.max(6, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 6)) + 'px';
+  tip.style.top = r.top - tip.offsetHeight - 5 + 'px';
+}
+for (const type of ['pointerleave', 'pointerdown', 'scroll']) $('#strip').addEventListener(type, hideTip);
+
+/** A small card: state dot + project, with the × on its corner, then what it wants (3 lines).
     The dot carries the state (red approve, amber asked, green review, spinner
     running); the outline is the app's plain neutral border. */
 function chipHTML(s) {
   const st = STATES[s.state];
   if (s.state === 'running') {
-    return `<div class="c-head"><span class="spin" title="${st.label}"></span><span class="proj">${esc(s.project)}</span><span class="c-meta">${ago(simNow - s.startedAt)}</span></div>
-      <div class="c-reason muted">${esc(s.title)}</div>`;
+    return `<div class="c-head"><span class="spin" title="${st.label}"></span><span class="proj">${esc(s.project)}</span></div>
+      <div class="c-reason muted">${esc(s.title)}</div>${closeX(s, 'c-x')}`;
   }
-  return `<div class="c-head"><span class="sdot ${s.state}" title="${st.label}"></span><span class="proj">${esc(s.project)}</span><span class="c-meta">${ago(simNow - s.changedAt)}</span></div>
-    <div class="c-reason">${esc(s.reason)}</div>`;
+  return `<div class="c-head"><span class="sdot ${s.state}" title="${st.label}"></span><span class="proj">${esc(s.project)}</span></div>
+    <div class="c-reason">${esc(s.reason)}</div>${closeX(s, 'c-x')}`;
 }
 
 /** A group card: name + most urgent state, then a miniature of the group
@@ -392,7 +426,7 @@ function groupCardHTML(item) {
     `<div class="g-row" style="flex-grow:${row.ratio.toFixed(4)}">` +
     row.cells.map(({ s, ratio }) =>
       `<div class="g-tile ${s.state}${landingSids.has(s.id) ? ' landing' : ''}${s.id === current ? ' open-main' : ''}" data-sid="${s.id}" style="flex-grow:${ratio.toFixed(4)};--tc:${s.color}">` +
-      `<div class="t-head"><span class="tdot ${s.state}"></span><span class="t-name">${esc(s.project)}</span></div>` +
+      `<div class="t-head"><span class="tdot ${s.state}"></span><span class="t-name">${esc(s.project)}</span></div>${closeX(s, 't-x')}` +
       `<div class="t-reason">${esc(s.state === 'running' ? 'Running' : s.state === 'idle' ? 'Idle' : s.reason)}</div></div>`
     ).join('') + '</div>'
   ).join('');
@@ -407,7 +441,10 @@ function ensureChip(item) {
   el.type = 'button';
   el.className = item.kind === 'group' ? 'chip group merge-in' : 'chip enter';
   el.dataset.id = item.key;
-  if (item.kind !== 'group') el.style.setProperty('--c', item.s.color);
+  if (item.kind !== 'group') {
+    el.style.setProperty('--c', item.s.color);
+    el.setAttribute('aria-keyshortcuts', 'Delete');
+  }
   el.addEventListener('animationend', (ev) => { if (ev.animationName !== 'ping') el.classList.remove('enter', 'absorb', 'merge-in'); });
   chipEls.set(item.key, el);
   return el;
@@ -472,7 +509,7 @@ function renderStrip() {
   }
   if (flip) playFlip(before);
 
-  const n = sessions.filter((s) => inRow(s) && NEEDS.has(s.state)).length;
+  const n = sessions.filter((s) => (s.away || inRow(s)) && NEEDS.has(s.state)).length;
   const count = $('#needCount');
   count.textContent = n ? `${n} need${n === 1 ? 's' : ''} you` : 'All clear';
   count.classList.toggle('has', n > 0);
@@ -2053,7 +2090,7 @@ const strip = $('#strip');
 
 strip.addEventListener('pointerdown', (e) => {
   const el = e.target.closest('.chip');
-  if (!el || !chipEls.has(el.dataset.id) || el.dataset.leaving || e.button !== 0 || openId || drag) return;
+  if (!el || !chipEls.has(el.dataset.id) || el.dataset.leaving || e.button !== 0 || openId || drag || e.target.closest('[data-away]')) return;
   drag = { el, key: el.dataset.id, pid: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, started: false, touch: e.pointerType === 'touch', target: null };
   if (drag.touch) drag.hold = setTimeout(() => { if (drag && !drag.started) beginDrag(); }, 280);
 });
@@ -2283,7 +2320,18 @@ $('#strip').addEventListener('click', (e) => {
   const el = e.target.closest('.chip');
   if (!el || !chipEls.has(el.dataset.id) || el.dataset.leaving) return;
   if (performance.now() < suppressClickUntil) return;
+  const x = e.target.closest('[data-away]');
+  if (x) { putAway(x.dataset.away); return; }
   togglePopover(el.dataset.id);
+});
+strip.addEventListener('keydown', (e) => {
+  const el = e.target.closest('.chip');
+  if (e.key !== 'Delete' || !el || !chipEls.has(el.dataset.id) || isGroupKey(el.dataset.id) || openId || drag) return;
+  e.preventDefault();
+  const keys = [...strip.querySelectorAll('.chip:not([data-leaving])')].map((c) => c.dataset.id);
+  const i = keys.indexOf(el.dataset.id);
+  putAway(el.dataset.id);
+  chipEls.get(keys[i + 1] ?? keys[i - 1])?.focus();
 });
 
 /* ---------- Group card menu (right-click) ---------- */

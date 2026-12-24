@@ -85,7 +85,7 @@ code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
 .strip-sep.hidden { display: none; }
 
 /* Cards: one small card per session — project, state, title, what it
-   wants, how long. Clicking one grows it into the reply popup. */
+   wants, and an × to put it away. Clicking one grows it into the reply popup. */
 .chips { gap: 8px; align-items: stretch; }
 .chip { position: relative; flex: none; width: 107px; min-height: 88px; padding: 8px 8px 8px 10px; text-align: left;
   border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
@@ -98,6 +98,14 @@ code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
 .chip .sdot { width: 7px; height: 7px; border: 0; }
 .chip .proj { font-weight: 600; font-size: 12px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip .c-meta { color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; flex: none; }
+/* The ×: a small round button on the card's corner, like the app's on an attached image. */
+.chip .c-x, .g-tile .t-x { display: grid; place-items: center; position: absolute; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--text); }
+.chip .c-x { top: -7px; right: -7px; width: 20px; height: 20px; z-index: 1; transition: opacity 160ms; }
+.chip.lifted .c-x, .chip.restoring .c-x { opacity: 0; } /* fades in once the popup has folded back into the card */
+.chip .c-x:hover, .g-tile .t-x:hover { background: color-mix(in srgb, var(--text) 9%, var(--surface)); }
+.drag-ghost [data-away], .close-shell [data-away] { display: none; }
+.tip { position: fixed; z-index: 60; padding: 4px 8px; border-radius: 7px; background: #0b0b0b; color: #fff; font-size: 12px; line-height: 1.35; white-space: nowrap; pointer-events: none; }
+.chip:has([data-away]:active) { transform: none; } /* pressing the × is not pressing the card */
 .chip .c-reason { font-size: 11.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .chip .c-reason.muted { color: var(--muted); }
 /* Running cards are quieter, but opaque: the chat must not show through them. */
@@ -262,6 +270,11 @@ body.moving-pop, body.moving-pop * { user-select: none; }
 .g-tile { flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 1px; padding: 3px 5px;
   border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
 .g-tile.running { background: var(--surface-2); }
+/* The tiles are too narrow to always show an ×: it covers the end of the name on hover. */
+.g-tile { position: relative; }
+.g-tile .t-x { top: 1px; right: 1px; width: 16px; height: 16px; opacity: 0; }
+.g-tile:hover .t-x { opacity: 1; }
+@media (hover: none) { .g-tile .t-x { display: none; } } /* no hover: an invisible × would catch taps */
 .g-tile .t-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .g-tile .t-name { font-size: 10.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .g-tile .t-reason { font-size: 10px; line-height: 1.25; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
