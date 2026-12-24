@@ -8,7 +8,8 @@
      ones that have not asked for anything yet sit on the right.
    - Clicking a chip morphs it into a quick-reply popover; replying
      shrinks the popover back into the (now running) chip, in the same place.
-   - The session you are looking at never shows in the strip.
+   - Switching sessions in the sidebar never changes the strip: the card of
+     the session you are looking at stays in place, marked as open.
    ===================================================================== */
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -136,6 +137,7 @@ function init() {
   }));
   simNow = 0;
   rowOrder = [];
+  carded = new Set();
   current = CURRENT_ID;
   sanitizeGroups();
   closePopover(false);
@@ -321,6 +323,10 @@ const urgentState = (list) => list.reduce((best, s) => (STATES[s.state].rank < S
    not asked for anything yet follow after the placed ones.
    Priority shows through color and pill. */
 let rowOrder = []; // keys of the placed cards, left to right
+let carded = new Set(); // sessions the row shows now, alone or in a group
+
+/** The session in the main view keeps the card it has, but gets no new one: you are already there. */
+const inRow = (s) => s.id !== current || carded.has(s.id);
 
 function hasPlace(key) {
   const busy = (id) => { const s = byId(id); return !!s && s.state !== 'idle'; };
@@ -332,7 +338,7 @@ function stripItems() {
   const grouped = new Set(groups.flatMap((g) => g.members));
   const needs = [], working = [];
   for (const s of sessions) {
-    if (s.id === current || grouped.has(s.id)) continue;
+    if (!inRow(s) || grouped.has(s.id)) continue;
     if (NEEDS.has(s.state)) needs.push({ kind: 'session', key: s.id, s, order: s.changedAt });
     else if (s.state === 'running') working.push({ kind: 'session', key: s.id, s, order: s.startedAt });
   }
@@ -343,7 +349,7 @@ function stripItems() {
       cells: ids.map((id, i) => ({ s: byId(id), ratio: g.colRatios[r][i] })).filter((c) => c.s),
     })).filter((row) => row.cells.length);
     const members = rows.flatMap((r) => r.cells.map((c) => c.s));
-    const others = members.filter((m) => m.id !== current);
+    const others = members.filter(inRow);
     if (!others.some((m) => NEEDS.has(m.state) || m.state === 'running')) continue;
     const needing = others.filter((m) => NEEDS.has(m.state));
     const item = { kind: 'group', key: g.id, g, rows, members, state: urgentState(others), cols: Math.max(...rows.map((r) => r.cells.length)) };
@@ -385,7 +391,7 @@ function groupCardHTML(item) {
   const tiles = item.rows.map((row) =>
     `<div class="g-row" style="flex-grow:${row.ratio.toFixed(4)}">` +
     row.cells.map(({ s, ratio }) =>
-      `<div class="g-tile ${s.state}${landingSids.has(s.id) ? ' landing' : ''}" data-sid="${s.id}" style="flex-grow:${ratio.toFixed(4)};--tc:${s.color}">` +
+      `<div class="g-tile ${s.state}${landingSids.has(s.id) ? ' landing' : ''}${s.id === current ? ' open-main' : ''}" data-sid="${s.id}" style="flex-grow:${ratio.toFixed(4)};--tc:${s.color}">` +
       `<div class="t-head"><span class="tdot ${s.state}"></span><span class="t-name">${esc(s.project)}</span></div>` +
       `<div class="t-reason">${esc(s.state === 'running' ? 'Running' : s.state === 'idle' ? 'Idle' : s.reason)}</div></div>`
     ).join('') + '</div>'
@@ -417,6 +423,7 @@ function pulse(el, cls = 'attention', ms = 3000) {
 function renderStrip() {
   const { placed, running } = stripItems();
   const all = [...placed, ...running];
+  carded = new Set(all.flatMap((i) => (i.kind === 'group' ? i.members : [i.s])).map((s) => s.id));
   // Animate positions (FLIP) only when the row's structure changes.
   const sig = all.map((i) => i.key + (i.kind === 'group' ? `(${i.members.length})` : '')).join('|') + '#' + placed.length;
   const flip = stripSig !== null && sig !== stripSig && !reducedMotion();
@@ -442,6 +449,9 @@ function renderStrip() {
         el.classList.toggle('g3', item.cols >= 3);
         el.setAttribute('aria-label', `Group ${groupName(item.g)}: ${item.members.length} agents, ${STATES[state].label}`);
       }
+      const isOpen = item.kind === 'group' ? item.members.some((m) => m.id === current) : item.s.id === current;
+      el.classList.toggle('open-main', isOpen);
+      if (isOpen) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
       el.classList.toggle('lifted', liftedId === item.key);
       const arrivals = (item.kind === 'group' ? item.members : [item.s]).filter((m) => m.justArrived);
       if (arrivals.length) { arrivals.forEach((m) => { m.justArrived = false; }); pulse(el); }
@@ -462,7 +472,7 @@ function renderStrip() {
   }
   if (flip) playFlip(before);
 
-  const n = sessions.filter((s) => s.id !== current && NEEDS.has(s.state)).length;
+  const n = sessions.filter((s) => inRow(s) && NEEDS.has(s.state)).length;
   const count = $('#needCount');
   count.textContent = n ? `${n} need${n === 1 ? 's' : ''} you` : 'All clear';
   count.classList.toggle('has', n > 0);
@@ -630,6 +640,7 @@ function renderChat() {
     <div class="chat-head">${esc(s.project)} · <span class="pill ${s.state}">${STATES[s.state].label}</span></div>
     <div class="msgs">${messagesHTML(s)}</div>
     ${pendingHTML(s)}
+    ${s.state === 'done' ? '<div class="chat-seen"><button class="btn" data-act="seen">Mark as read</button></div>' : ''}
     <div class="composer">
       <textarea rows="1" placeholder="Reply…"></textarea>
       <button class="btn primary" data-act="send">Send</button>
@@ -644,6 +655,7 @@ function renderChat() {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMain(); }
   });
   chat.querySelector('[data-act="send"]').onclick = sendMain;
+  chat.querySelector('[data-act="seen"]')?.addEventListener('click', () => { markSeen(s); renderAll(); });
   chat.querySelector('[data-act="allow"]')?.addEventListener('click', () => { respond(s, { decision: 'allow' }); renderAll(); });
   chat.querySelector('[data-act="deny"]')?.addEventListener('click', () => { respond(s, { decision: 'deny' }); renderAll(); });
   chat.scrollTop = chat.scrollHeight;
@@ -660,10 +672,11 @@ function renderChat() {
 
 function setCurrent(id) {
   if (openId) closePopover(false);
+  // One that finished in front of you, with no card of its own, is read already.
+  const left = byId(current);
+  if (left.id !== id && left.state === 'done' && !carded.has(left.id)) markSeen(left);
   current = id;
-  const s = byId(id);
-  s.unread = false;
-  if (s.state === 'done') markSeen(s);
+  byId(id).unread = false;
   renderAll();
 }
 

@@ -106,6 +106,10 @@ code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
 .chip.running:hover { background: color-mix(in srgb, var(--surface-2) 75%, var(--border)); color: var(--text); }
 .chip.running:hover .proj { color: var(--text); }
 .chip.running .spin { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--running); border-top-color: transparent; animation: spin .9s linear infinite; flex: none; }
+/* Open in the main view: a firmer outline and a small tab marker. The card stays where it is. */
+.chip.open-main { border-color: color-mix(in srgb, var(--text) 55%, var(--surface)); }
+.chip.open-main::before { content: ""; position: absolute; left: 50%; bottom: 0; width: 26px; height: 3px; margin-left: -13px; border-radius: 3px 3px 0 0; background: color-mix(in srgb, var(--text) 70%, var(--surface)); pointer-events: none; }
+.g-tile.open-main { border-color: color-mix(in srgb, var(--text) 55%, var(--surface)); }
 .chip.lifted { opacity: 0 !important; transition: none; }
 /* Card returning from its popup: appear at once (a fade here blinks). */
 .chip.restoring { transition: none !important; }
@@ -137,6 +141,7 @@ code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
 .chat { flex: 1; overflow-y: auto; }
 .chat-inner { max-width: 720px; margin: 0 auto; padding: 28px 24px 24px; display: flex; flex-direction: column; min-height: 100%; }
 .chat-head { font-size: 12px; color: var(--muted); text-align: center; margin-bottom: 20px; }
+.chat-seen { margin-top: 14px; }
 .msgs { display: flex; flex-direction: column; gap: 12px; flex: 1; }
 .msg { font-family: var(--font-chat); font-size: 14.5px; line-height: 1.55; }
 .msg.user { align-self: flex-end; background: var(--surface-2); border: 1px solid var(--border); padding: 8px 12px; border-radius: 12px; max-width: 80%; font-family: var(--font-ui); font-size: 13.5px; }
