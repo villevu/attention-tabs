@@ -3,11 +3,11 @@
 /* =====================================================================
    Claude Attention Tabs mockup
    - Simulated agents in several projects change state over time.
-   - Sessions that need you show as chips in the top strip, ranked:
-     needs approval > asked you > ready for review; running ones sit
-     compact on the right.
+   - Sessions that need you show as chips in the top strip, in the order
+     they asked. A chip keeps its place until you are done with it; running
+     ones that have not asked for anything yet sit on the right.
    - Clicking a chip morphs it into a quick-reply popover; replying
-     shrinks the popover back into the (now running) chip.
+     shrinks the popover back into the (now running) chip, in the same place.
    - The session you are looking at never shows in the strip.
    ===================================================================== */
 
@@ -135,6 +135,7 @@ function init() {
     reason: s.reason || (s.state === 'running' ? 'Working…' : ''),
   }));
   simNow = 0;
+  rowOrder = [];
   current = CURRENT_ID;
   sanitizeGroups();
   closePopover(false);
@@ -299,6 +300,8 @@ function mergeItems(srcKey, dstKey) {
   }
   if (isGroupKey(srcKey) && isGroupKey(dstKey)) groups = groups.filter((x) => x.id !== srcKey);
   g.members = all;
+  // The group takes the place of the card it was dropped on.
+  rowOrder = rowOrder.filter((k) => k === dstKey || k !== srcKey).map((k) => (k === dstKey ? g.id : k));
   resetLayout(g);
   saveGroups();
   return g;
@@ -311,24 +314,27 @@ let stripSig = null;
 const STATE_COLOR = { permission: 'var(--perm)', question: 'var(--question)', done: 'var(--done)', running: 'var(--running)', idle: 'var(--muted)' };
 const urgentState = (list) => list.reduce((best, s) => (STATES[s.state].rank < STATES[best].rank ? s.state : best), 'idle');
 
-/** Sessions shown in the row (grouped or not). */
-function stripLists() {
-  const visible = sessions.filter((s) => s.id !== current);
-  // Arrival order: a new card always lands at the end, so the cards
-  // you are aiming at never shift. Priority shows through color and pill.
-  const needs = visible.filter((s) => NEEDS.has(s.state)).sort((a, b) => a.changedAt - b.changedAt);
-  const running = visible.filter((s) => s.state === 'running').sort((a, b) => a.startedAt - b.startedAt);
-  return { needs, running };
+/* A card gets its place when its agent first needs you: a new one joins at the
+   end, so the cards you are aiming at never shift. It keeps that place while
+   you answer it, while it runs again and when it asks again, and gives it up
+   once there is nothing left to do (marked as read). Running agents that have
+   not asked for anything yet follow after the placed ones.
+   Priority shows through color and pill. */
+let rowOrder = []; // keys of the placed cards, left to right
+
+function hasPlace(key) {
+  const busy = (id) => { const s = byId(id); return !!s && s.state !== 'idle'; };
+  return isGroupKey(key) ? membersOf(key).some(busy) : busy(key) && !groupOf(key);
 }
 
-/** What the row shows: single cards and group cards, in arrival order. */
+/** What the row shows, left to right: the placed cards (single and group), then the other running ones. */
 function stripItems() {
   const grouped = new Set(groups.flatMap((g) => g.members));
-  const needs = [], running = [];
+  const needs = [], working = [];
   for (const s of sessions) {
     if (s.id === current || grouped.has(s.id)) continue;
     if (NEEDS.has(s.state)) needs.push({ kind: 'session', key: s.id, s, order: s.changedAt });
-    else if (s.state === 'running') running.push({ kind: 'session', key: s.id, s, order: s.startedAt });
+    else if (s.state === 'running') working.push({ kind: 'session', key: s.id, s, order: s.startedAt });
   }
   for (const g of groups) {
     normalizeLayout(g);
@@ -342,11 +348,15 @@ function stripItems() {
     const needing = others.filter((m) => NEEDS.has(m.state));
     const item = { kind: 'group', key: g.id, g, rows, members, state: urgentState(others), cols: Math.max(...rows.map((r) => r.cells.length)) };
     if (needing.length) needs.push({ ...item, order: Math.min(...needing.map((m) => m.changedAt)) });
-    else running.push({ ...item, order: Math.min(...others.filter((m) => m.state === 'running').map((m) => m.startedAt)) });
+    else working.push({ ...item, order: Math.min(...others.filter((m) => m.state === 'running').map((m) => m.startedAt)) });
   }
+  rowOrder = rowOrder.filter(hasPlace);
   needs.sort((a, b) => a.order - b.order);
-  running.sort((a, b) => a.order - b.order);
-  return { needs, running };
+  for (const { key } of needs) if (!rowOrder.includes(key)) rowOrder.push(key);
+  const items = new Map([...needs, ...working].map((i) => [i.key, i]));
+  const placed = rowOrder.map((key) => items.get(key)).filter(Boolean);
+  const running = working.filter((i) => !rowOrder.includes(i.key)).sort((a, b) => a.order - b.order);
+  return { placed, running };
 }
 
 function ago(ms) {
@@ -405,10 +415,10 @@ function pulse(el, cls = 'attention', ms = 3000) {
 }
 
 function renderStrip() {
-  const { needs, running } = stripItems();
-  const all = [...needs, ...running];
+  const { placed, running } = stripItems();
+  const all = [...placed, ...running];
   // Animate positions (FLIP) only when the row's structure changes.
-  const sig = all.map((i) => i.key + (i.kind === 'group' ? `(${i.members.length})` : '')).join('|') + '#' + needs.length;
+  const sig = all.map((i) => i.key + (i.kind === 'group' ? `(${i.members.length})` : '')).join('|') + '#' + placed.length;
   const flip = stripSig !== null && sig !== stripSig && !reducedMotion();
   const before = flip ? snapshotChipRects() : null;
   stripSig = sig;
@@ -443,7 +453,7 @@ function renderStrip() {
       if (container.children[i] !== el) container.insertBefore(el, container.children[i] || null);
     });
   };
-  place(needs, $('#chipsNeeds'));
+  place(placed, $('#chipsPlaced'));
   place(running, $('#chipsRunning'));
   for (const [key, el] of chipEls) {
     if (keep.has(key)) continue;
@@ -457,7 +467,7 @@ function renderStrip() {
   count.textContent = n ? `${n} need${n === 1 ? 's' : ''} you` : 'All clear';
   count.classList.toggle('has', n > 0);
   noteNeedCount(n);
-  $('#stripSep').classList.toggle('hidden', !(needs.length && running.length));
+  $('#stripSep').classList.toggle('hidden', !(placed.length && running.length));
   $('.tray').classList.toggle('empty', !all.length);
   document.title = n ? `(${n}) Claude Attention Tabs (mockup)` : 'Claude Attention Tabs (mockup)';
   updateStripFade();
@@ -980,7 +990,7 @@ function makeShell(chip, rect) {
   return { shell, copy };
 }
 
-/** Close; when animate, it shrinks from where it is now into its card's (possibly new) slot. */
+/** Close; when animate, it shrinks from where it is now back into its card's place in the row. */
 function closePopover(animate, onDone) {
   paneDrag?.cancel();
   if (switching) switching.finish();
@@ -995,7 +1005,7 @@ function closePopover(animate, onDone) {
   popAnim = null;
   if (animate && trayCollapsed && !reducedMotion()) return closeIntoCount(from, onDone);
   pop.hidden = true;
-  renderStrip(); // the card may have moved, e.g. into the running group
+  renderStrip(); // the card's place may have shifted if one before it left
   const chip = chipEls.get(id);
   if (!animate || !chip || reducedMotion()) {
     liftedId = null;
@@ -1269,10 +1279,12 @@ const PEEK_SCALE = 0.62, PEEK_GAP = 60, PEEK_SHOW = 90, PEEK_MIN_VISIBLE = 48;
 const peeks = new Map(); // key -> { el, side, sig }
 let switching = null;
 
-/** Keys you can step through: what needs you, plus whatever is open. */
+/** Keys you can step through, in the row's order: what needs you, plus whatever is open. */
 function navKeys() {
-  const keys = stripItems().needs.map((i) => i.key);
-  if (openId && !keys.includes(openId)) keys.push(openId); // a running window sits after them
+  const waiting = (i) => NEEDS.has(i.kind === 'group' ? i.state : i.s.state);
+  const { placed, running } = stripItems();
+  const keys = [...placed, ...running].filter((i) => i.key === openId || waiting(i)).map((i) => i.key);
+  if (openId && !keys.includes(openId)) keys.push(openId);
   return keys;
 }
 function neighbors(key = openId) {
@@ -1622,6 +1634,8 @@ function startRename() {
 function takeOutOfGroup(sid) {
   const g = groupOf(sid);
   if (!g) return;
+  const pair = g.members.length === 2 ? [...g.members] : [g.id, sid]; // what stands in the group's place now
+  rowOrder = rowOrder.flatMap((k) => (k === g.id ? pair : [k]));
   g.members = g.members.filter((x) => x !== sid);
   if (g.members.length >= 2) {
     resetLayout(g);
@@ -1652,6 +1666,7 @@ function dissolveGroup(g) {
   const from = el?.isConnected ? el.getBoundingClientRect() : null;
   const members = [...g.members];
   groups = groups.filter((x) => x !== g);
+  rowOrder = rowOrder.flatMap((k) => (k === g.id ? members : [k]));
   saveGroups();
   if (el) el.dataset.instant = '1';
   renderStrip();
@@ -2353,8 +2368,8 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.altKey && /^[1-9]$/.test(e.key)) {
-    const { needs, running } = stripItems();
-    const item = [...needs, ...running][Number(e.key) - 1];
+    const { placed, running } = stripItems();
+    const item = [...placed, ...running][Number(e.key) - 1];
     if (item) { e.preventDefault(); togglePopover(item.key); }
   }
 });

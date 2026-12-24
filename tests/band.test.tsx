@@ -231,6 +231,42 @@ test('cards stand apart: each its own outlined box, running ones quieter, no bar
   await ui.unmount()
 })
 
+test('an answered card keeps its place while it runs and when it waits again', async ($, on) => {
+  const { files, clock } = world(on, {
+    a: peer({ id: 'a', project: 'first', state: 'review', since: NOW - 300_000 }),
+    b: peer({ id: 'b', project: 'second', state: 'review', since: NOW - 200_000 }),
+    c: peer({ id: 'c', project: 'busy', state: 'running', since: NOW - 900_000 }),
+  })
+  await start($)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const order = async () => {
+    const text = (await ui.find({ type: 'Box' }))?.text ?? ''
+
+    return ['first', 'second', 'busy'].sort((x, y) => text.indexOf(x) - text.indexOf(y))
+  }
+  const set = async (id: string, project: string, state: string) => {
+    files.set(`${DIR}/sessions/${id}.json`, peer({ id, project, state, since: NOW, heartbeat: NOW }))
+    await clock.advance(2_000)
+    await clock.advance(10)
+  }
+  expect(await order()).toEqual(['first', 'second', 'busy'])
+
+  await set('a', 'first', 'running')
+  expect(await ui.find({ key: 'run-a' })).toBeDefined()
+  expect(await order()).toEqual(['first', 'second', 'busy'])
+
+  await set('a', 'first', 'asked')
+  expect(await ui.find({ key: 'card-a' })).toBeDefined()
+  expect(await order()).toEqual(['first', 'second', 'busy'])
+
+  // Nothing left to do there: the place is free, and the next wait joins at the end.
+  await set('a', 'first', 'idle')
+  expect(await ui.find({ key: 'card-a' })).toBeUndefined()
+  await set('a', 'first', 'asked')
+  expect(await order()).toEqual(['second', 'first', 'busy'])
+  await ui.unmount()
+})
+
 test('a turn that ends on a question waits on the person, and can be answered from its card', async ($, on) => {
   const { files } = world(on, {})
   on('turn.start', () => ({ turnId: 't1' }))

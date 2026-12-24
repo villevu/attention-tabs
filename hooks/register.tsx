@@ -51,6 +51,9 @@ let pendingAsk: string | null = null
 let lastTick = 0
 let isSeeded = false
 const notified = new Set<string>()
+// The cards' places in the row, by session id: a session takes the last one
+// when it first waits, and keeps it while it is answered, runs and waits again.
+let places: string[] = []
 
 const oneLine = (text: string, length: number) => {
   const line = text.replace(/\s+/g, ' ').trim()
@@ -218,7 +221,16 @@ async function poll($: Engine) {
     shown.push(isSeen ? { ...peer, state: 'idle' } : peer)
   }
   // Oldest wait first, so a new card joins at the end and the others stay put.
+  // A place is given up once nothing is left to do there; a session missing
+  // from one read keeps it.
   shown.sort((a, b) => a.since - b.since || a.id.localeCompare(b.id))
+  places = places.filter(id => shown.find(peer => peer.id === id)?.state !== 'idle')
+  for (const peer of shown) {
+    if (NEEDS.has(peer.state) && !places.includes(peer.id)) places.push(peer.id)
+  }
+  const placeOf = (peer: Peer) =>
+    places.includes(peer.id) ? places.indexOf(peer.id) : places.length
+  shown.sort((a, b) => placeOf(a) - placeOf(b))
 
   await alert($, shown, live)
   const before = await read($, peers)
@@ -342,9 +354,10 @@ export const register: Register = on => {
   })
 
   // The cards, as in the mockup: one small card per session, each with its
-  // own rounded outline and nothing behind them, no bar. The waiting ones
-  // first, oldest wait first (a new one joins at the end, so the others stay
-  // where you aim); running ones after them, quieter. The count after the
+  // own rounded outline and nothing behind them, no bar. In the order they
+  // first waited: a new one joins at the end and an answered one keeps its
+  // place, quieter while it runs, so the others stay where you aim. Running
+  // ones that have not waited yet come last. The count after the
   // cards folds them away and back. A pressed card opens under the row.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
@@ -356,7 +369,7 @@ export const register: Register = on => {
     const hidden = await read($, isHidden)
     const open = await read($, openId)
     const needs = list.filter(peer => NEEDS.has(peer.state))
-    const running = list.filter(peer => peer.state === 'running')
+    const row = list.filter(peer => NEEDS.has(peer.state) || peer.state === 'running')
     const opened = hidden ? undefined : needs.find(peer => peer.id === open)
     const { Box, Button, Input, Text } = $.ui.resolve(e)
 
@@ -367,7 +380,7 @@ export const register: Register = on => {
     // As many cards as fit on one line beside the count; the rest wrap below.
     // Every card and the count on one line when they fit: share the band's
     // width between the cards shown, within a card's least and most.
-    const shown = hidden ? 0 : needs.length + running.length
+    const shown = hidden ? 0 : row.length
     const width = Math.max(
       CARD_MIN,
       Math.min(CARD_MAX, Math.floor(e.props.bodyColumns / Math.max(1, shown)) - 1),
@@ -378,7 +391,8 @@ export const register: Register = on => {
     const canReplyTo = (peer: Peer) =>
       peer.state === 'review' || (peer.state === 'asked' && peer.canReply === true)
 
-    const card = (peer: Peer, index: number) => {
+    const card = (peer: Peer) => {
+      const index = needs.indexOf(peer)
       const isOpen = peer.id === opened?.id
       const wants =
         peer.detail !== '' ? peer.detail : LOOK[peer.state].label
@@ -435,8 +449,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         <Box flexDirection="row" flexWrap="wrap" columnGap={1} alignItems="flex-start">
-          {!hidden && needs.map(card)}
-          {!hidden && running.map(quiet)}
+          {!hidden && row.map(peer => (NEEDS.has(peer.state) ? card(peer) : quiet(peer)))}
         </Box>
         {/* The count on a line of its own, at the left like the mockup's count,
             next to the cards it folds away. It stays below them: the band grows
